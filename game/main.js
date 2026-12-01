@@ -387,25 +387,74 @@ function stageShot(kind) {
       game.enemies.push(spawnEnemy(k, p.x + Math.cos(a) * 300, p.y + Math.sin(a) * 180, 7));
     });
   } else {
+    // Cover shot: the phoenix starts low-left, clear of the arena
+    // heart, and sixteen enemies hold two wide rings around the
+    // center. Golems keep their firing distance instead of piling
+    // onto the player, so after the autopilot run the frame stays
+    // populated edge to edge and the score popups trail behind the
+    // bird's shard run instead of burying it at center frame.
     game.wave = 2;
     game.enemies = [];
     game.spawnQueue = [];
-    const kinds = ['bat', 'golem', 'bat', 'slime', 'bat', 'golem', 'bat', 'slime', 'bat', 'golem'];
-    kinds.forEach((k, i) => {
-      const a = (i / kinds.length) * Math.PI * 2 + 0.3;
-      game.enemies.push(spawnEnemy(k, p.x + Math.cos(a) * 330, p.y + Math.sin(a) * 200, 2));
+    game.bannerTimer = 0;
+    p.x = BOUNDS.x + 265;
+    p.y = BOUNDS.y + BOUNDS.h - 185;
+    const cx = BOUNDS.x + BOUNDS.w / 2;
+    const cy = BOUNDS.y + BOUNDS.h / 2 - 6;
+    const outer = ['golem', 'bat', 'slime', 'golem', 'bat', 'golem', 'slime', 'bat', 'golem', 'bat'];
+    outer.forEach((k, i) => {
+      const a = (i / outer.length) * Math.PI * 2 + 0.25;
+      game.enemies.push(spawnEnemy(k, cx + Math.cos(a) * 445, cy + Math.sin(a) * 242, 2));
     });
+    const inner = ['bat', 'golem', 'slime', 'bat', 'golem', 'slime'];
+    inner.forEach((k, i) => {
+      const a = (i / inner.length) * Math.PI * 2 + 0.85;
+      game.enemies.push(spawnEnemy(k, cx + Math.cos(a) * 295, cy + Math.sin(a) * 168, 2));
+    });
+    // Stagger golem fire timers so magenta shots are already in
+    // flight when the shutter falls.
+    let golemIdx = 0;
+    for (const e of game.enemies) {
+      if (e.kind === 'golem') {
+        e.fireTimer = 0.5 + golemIdx * 0.35;
+        golemIdx += 1;
+      }
+    }
   }
 
   // Pre-scatter shards so the risk/reward loop is visible in frame one.
-  for (let i = 0; i < 9; i++) {
-    game.shards.push({
-      x: p.x + range(game.rng, -260, 260),
-      y: p.y + range(game.rng, -180, 140),
-      vx: 0, vy: 0, r: 10,
-      life: SHARD_LIFE,
-      phase: game.rng() * Math.PI * 2,
-    });
+  if (kind === 'cover') {
+    // A sweeping arc across the whole arena: the autopilot chases it
+    // from the low-left start toward the top-right, so pickups (and
+    // their score popups) string out along the flight path while
+    // uncollected shards keep the far half of the frame alive.
+    // Every spot sits in the upper two-thirds of the arena: a shard
+    // near the bottom wall would drag the autopilot down there at
+    // the freeze moment and park the phoenix on the border.
+    const spots = [
+      [0.2, 0.58], [0.31, 0.46], [0.43, 0.55], [0.55, 0.4],
+      [0.67, 0.5], [0.79, 0.34], [0.89, 0.44], [0.25, 0.27],
+      [0.6, 0.64], [0.84, 0.6], [0.36, 0.69], [0.71, 0.18],
+    ];
+    for (const [fx, fy] of spots) {
+      game.shards.push({
+        x: BOUNDS.x + fx * BOUNDS.w,
+        y: BOUNDS.y + fy * BOUNDS.h,
+        vx: 0, vy: 0, r: 10,
+        life: SHARD_LIFE,
+        phase: game.rng() * Math.PI * 2,
+      });
+    }
+  } else {
+    for (let i = 0; i < 9; i++) {
+      game.shards.push({
+        x: p.x + range(game.rng, -260, 260),
+        y: p.y + range(game.rng, -180, 140),
+        vx: 0, vy: 0, r: 10,
+        life: SHARD_LIFE,
+        phase: game.rng() * Math.PI * 2,
+      });
+    }
   }
   for (const e of game.enemies) e.spawnT = 1;
 }
@@ -451,10 +500,13 @@ function autopilotControls() {
     moveY += ((p.y - nearest.y) / nd) * 1.7;
   }
   // Stay off the walls so the staged scene keeps the phoenix in frame.
-  if (p.x < BOUNDS.x + 110) moveX += 0.9;
-  if (p.x > BOUNDS.x + BOUNDS.w - 110) moveX -= 0.9;
-  if (p.y < BOUNDS.y + 100) moveY += 0.9;
-  if (p.y > BOUNDS.y + BOUNDS.h - 100) moveY -= 0.9;
+  // The push has to outmuscle the enemy repulsion above, or a pack
+  // pressing from one side shoves the bird into the opposite border
+  // and the frozen shot catches it half-clipped by the arena edge.
+  if (p.x < BOUNDS.x + 150) moveX += 1.8;
+  if (p.x > BOUNDS.x + BOUNDS.w - 150) moveX -= 1.8;
+  if (p.y < BOUNDS.y + 130) moveY += 1.8;
+  if (p.y > BOUNDS.y + BOUNDS.h - 130) moveY -= 1.8;
   const len = Math.hypot(moveX, moveY) || 1;
   // Dash when a hostile bullet or an enemy is close.
   let dash = false;

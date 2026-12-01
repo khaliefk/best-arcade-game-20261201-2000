@@ -5,6 +5,13 @@ import { dashFraction } from './player.js';
 
 const FONT = '"Arial Black", Arial, sans-serif';
 
+// Stable 0..1 hash for floor decoration: the same cracks and runes
+// land in the same place every frame, no per-frame randomness.
+function hash01(n) {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
 function text(ctx, str, x, y, size, color, align) {
   ctx.font = `900 ${size}px ${FONT}`;
   ctx.textAlign = align || 'center';
@@ -67,6 +74,21 @@ export function drawBackground(ctx, W, H, bounds, time) {
   ctx.fillStyle = floor;
   ctx.fillRect(bounds.x, bounds.y, bounds.w, bounds.h);
 
+  // Worn tile patches: a deterministic scatter of warmer and cooler
+  // slabs so the floor reads as old temple stone, not one flat fill.
+  for (let col = 0; col * 64 < bounds.w; col++) {
+    for (let row = 0; row * 64 < bounds.h; row++) {
+      const h = hash01(col * 31 + row * 17 + 5);
+      if (h > 0.74) {
+        ctx.fillStyle = 'rgba(255,170,90,0.032)';
+        ctx.fillRect(bounds.x + col * 64, bounds.y + row * 64, 64, 64);
+      } else if (h < 0.16) {
+        ctx.fillStyle = 'rgba(8,2,20,0.1)';
+        ctx.fillRect(bounds.x + col * 64, bounds.y + row * 64, 64, 64);
+      }
+    }
+  }
+
   // Stone tiles.
   ctx.strokeStyle = 'rgba(140,110,200,0.16)';
   ctx.lineWidth = 1;
@@ -80,6 +102,110 @@ export function drawBackground(ctx, W, H, bounds, time) {
     ctx.beginPath();
     ctx.moveTo(bounds.x, y);
     ctx.lineTo(bounds.x + bounds.w, y);
+    ctx.stroke();
+  }
+
+  // Lava cracks snaking through the stone. Each crack is a jagged
+  // polyline grown from a fixed seed point: wide ember halo first,
+  // then a molten mid-tone, then a thin bright core that breathes.
+  const cracks = [
+    { fx: 0.15, fy: 0.2, deg: 16, len: 200 },
+    { fx: 0.8, fy: 0.16, deg: 162, len: 220 },
+    { fx: 0.28, fy: 0.8, deg: -24, len: 240 },
+    { fx: 0.68, fy: 0.84, deg: 196, len: 190 },
+    { fx: 0.52, fy: 0.08, deg: 78, len: 130 },
+    { fx: 0.07, fy: 0.56, deg: 6, len: 160 },
+    { fx: 0.92, fy: 0.6, deg: 174, len: 170 },
+    { fx: 0.42, fy: 0.92, deg: -140, len: 150 },
+  ];
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  cracks.forEach((crack, ci) => {
+    const pts = [];
+    let px = bounds.x + crack.fx * bounds.w;
+    let py = bounds.y + crack.fy * bounds.h;
+    let ang = (crack.deg * Math.PI) / 180;
+    pts.push([px, py]);
+    const steps = Math.floor(crack.len / 24);
+    for (let s = 0; s < steps; s++) {
+      ang += (hash01(ci * 41 + s * 7 + 3) - 0.5) * 0.85;
+      px += Math.cos(ang) * 24;
+      py += Math.sin(ang) * 24;
+      px = Math.max(bounds.x + 10, Math.min(bounds.x + bounds.w - 10, px));
+      py = Math.max(bounds.y + 10, Math.min(bounds.y + bounds.h - 10, py));
+      pts.push([px, py]);
+    }
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let s = 1; s < pts.length; s++) ctx.lineTo(pts[s][0], pts[s][1]);
+      ctx.stroke();
+    };
+    const pulse = 0.78 + 0.22 * Math.sin(time * 2.1 + ci * 1.7);
+    ctx.strokeStyle = 'rgba(255,80,25,0.18)';
+    ctx.lineWidth = 8;
+    trace();
+    ctx.strokeStyle = `rgba(255,140,40,${0.45 * pulse})`;
+    ctx.lineWidth = 3.6;
+    trace();
+    ctx.strokeStyle = `rgba(255,214,90,${0.85 * pulse})`;
+    ctx.lineWidth = 1.5;
+    trace();
+    // One short branch splitting off the middle of the crack.
+    const mid = pts[Math.floor(pts.length / 2)];
+    const bAng = ang + (ci % 2 === 0 ? 0.9 : -0.9);
+    ctx.strokeStyle = `rgba(255,150,50,${0.4 * pulse})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(mid[0], mid[1]);
+    ctx.lineTo(
+      Math.max(bounds.x + 8, Math.min(bounds.x + bounds.w - 8, mid[0] + Math.cos(bAng) * 46)),
+      Math.max(bounds.y + 8, Math.min(bounds.y + bounds.h - 8, mid[1] + Math.sin(bAng) * 46)),
+    );
+    ctx.stroke();
+  });
+
+  // Ember speckles baked into the stone.
+  for (let i = 0; i < 70; i++) {
+    const sx = bounds.x + 14 + hash01(i * 13 + 1) * (bounds.w - 28);
+    const sy = bounds.y + 14 + hash01(i * 13 + 2) * (bounds.h - 28);
+    const tw = 0.5 + 0.5 * Math.sin(time * 1.6 + i * 2.3);
+    ctx.fillStyle = `rgba(255,${150 + Math.floor(hash01(i + 9) * 60)},60,${0.1 + 0.16 * tw})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.4 + hash01(i * 7 + 4) * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Small carved runes scattered between the cracks, kept clear of
+  // the central circle. Three glyph shapes rotate by index; each one
+  // glows on its own slow cycle.
+  const ccx = bounds.x + bounds.w / 2;
+  const ccy = bounds.y + bounds.h / 2;
+  for (let i = 0; i < 16; i++) {
+    const rx = bounds.x + 56 + hash01(i * 19 + 6) * (bounds.w - 112);
+    const ry = bounds.y + 44 + hash01(i * 19 + 11) * (bounds.h - 88);
+    if (Math.hypot(rx - ccx, ry - ccy) < 155) continue;
+    const glowA = 0.16 + 0.14 * (0.5 + 0.5 * Math.sin(time * 1.3 + i * 1.9));
+    ctx.strokeStyle = i % 4 === 3 ? `rgba(46,230,255,${glowA})` : `rgba(255,190,90,${glowA + 0.06})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(rx, ry - 8);
+    ctx.lineTo(rx, ry + 8);
+    if (i % 3 === 0) {
+      ctx.moveTo(rx, ry - 4);
+      ctx.lineTo(rx + 6, ry - 8);
+      ctx.moveTo(rx, ry + 2);
+      ctx.lineTo(rx + 6, ry - 2);
+    } else if (i % 3 === 1) {
+      ctx.moveTo(rx - 5, ry - 5);
+      ctx.lineTo(rx + 5, ry + 3);
+      ctx.moveTo(rx + 5, ry - 5);
+      ctx.lineTo(rx - 5, ry + 3);
+    } else {
+      ctx.moveTo(rx, ry - 8);
+      ctx.lineTo(rx + 6, ry);
+      ctx.lineTo(rx, ry + 8);
+    }
     ctx.stroke();
   }
 
@@ -223,8 +349,13 @@ function drawBat(ctx, e) {
   ctx.save();
   ctx.translate(e.x, e.y);
   const flash = e.flash > 0.3;
+  // Bright violet with a pale rim: the old #7a5fb0 body sank into the
+  // purple temple floor at thumbnail size.
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = flash ? '#ffffff' : '#e9dcff';
+  ctx.lineJoin = 'round';
   for (const side of [-1, 1]) {
-    ctx.fillStyle = flash ? '#ffffff' : '#5b4a8a';
+    ctx.fillStyle = flash ? '#ffffff' : '#9a7fe0';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(side * 24, -6 - flap);
@@ -232,15 +363,22 @@ function drawBat(ctx, e) {
     ctx.lineTo(side * 8, 2);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
   }
-  ctx.fillStyle = flash ? '#ffffff' : '#7a5fb0';
+  ctx.fillStyle = flash ? '#ffffff' : '#c4a6ff';
   ctx.beginPath();
   ctx.ellipse(0, 1, 9, 11, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.stroke();
+  // Belly highlight so the silhouette still reads when shrunk.
+  ctx.fillStyle = flash ? '#ffffff' : '#e3d3ff';
+  ctx.beginPath();
+  ctx.ellipse(0, 4, 4.5, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = '#ff4d6d';
   ctx.beginPath();
-  ctx.arc(-3.5, -2, 2.2, 0, Math.PI * 2);
-  ctx.arc(3.5, -2, 2.2, 0, Math.PI * 2);
+  ctx.arc(-3.5, -2, 2.4, 0, Math.PI * 2);
+  ctx.arc(3.5, -2, 2.4, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -251,12 +389,21 @@ function drawGolem(ctx, e, boss) {
   const s = boss ? 2.3 : 1;
   ctx.scale(s, s);
   const flash = e.flash > 0.3;
-  const rock = flash ? '#cbb59a' : '#6e5a4e';
-  const dark = flash ? '#a8895e' : '#4a3a32';
+  // Sun-baked stone instead of the old muddy #6e5a4e, plus a warm rim
+  // light on every block so the golem pops off the purple floor even
+  // in a small cover thumbnail.
+  const rock = flash ? '#f2e2c4' : '#b5906c';
+  const dark = flash ? '#d9bd8f' : '#85644c';
+  const rim = flash ? '#ffffff' : '#ffd9a0';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = rim;
+  ctx.lineJoin = 'round';
   // Legs.
   ctx.fillStyle = dark;
   ctx.fillRect(-14, 12, 9, 12);
+  ctx.strokeRect(-14, 12, 9, 12);
   ctx.fillRect(5, 12, 9, 12);
+  ctx.strokeRect(5, 12, 9, 12);
   // Torso.
   ctx.fillStyle = rock;
   ctx.beginPath();
@@ -266,6 +413,10 @@ function drawGolem(ctx, e, boss) {
   ctx.lineTo(-13, 14);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
+  // Chest plate highlight: a lighter slab across the shoulders.
+  ctx.fillStyle = flash ? '#ffffff' : '#d3ae82';
+  ctx.fillRect(-13, -11, 26, 6);
   // Molten core.
   const pulse = 0.7 + Math.sin(e.phase * 1.5) * 0.3;
   ctx.fillStyle = '#ff7b2f';
@@ -279,10 +430,13 @@ function drawGolem(ctx, e, boss) {
   // Arms.
   ctx.fillStyle = dark;
   ctx.fillRect(-24, -8, 8, 18);
+  ctx.strokeRect(-24, -8, 8, 18);
   ctx.fillRect(16, -8, 8, 18);
+  ctx.strokeRect(16, -8, 8, 18);
   // Head + horns.
   ctx.fillStyle = rock;
   ctx.fillRect(-8, -24, 16, 13);
+  ctx.strokeRect(-8, -24, 16, 13);
   ctx.fillStyle = '#ffb347';
   ctx.beginPath();
   ctx.moveTo(-8, -22);

@@ -87,11 +87,22 @@ export function createInput(canvas) {
     takeRestart() {
       const hit = pressed.has('KeyR');
       pressed.delete('KeyR');
+      // A restart must not inherit a queued dash: swallow Space/Enter
+      // only when the restart actually fires, so mid-run Space dashes
+      // (polled through takeDash) stay untouched.
+      if (hit) {
+        pressed.delete('Space');
+        pressed.delete('Enter');
+      }
       return hit;
     },
     takeStart() {
       const hit = pressed.has('Enter') || pressed.has('Space') || mouse.clicked;
+      // Space doubles as the dash key. Consuming the start press must
+      // also clear it from the edge queue, or the first playing step
+      // after a Space restart would read it as a dash.
       pressed.delete('Enter');
+      pressed.delete('Space');
       mouse.clicked = false;
       return hit;
     },
